@@ -10,60 +10,68 @@
 ## Task status
 | Task | Status | Date | Notes |
 |---|---|---|---|
-| 1 Setup and state | done (with 3 checks still open, see "What is tested") | 29 Nov | No network in the build sandbox, so no package-lock.json yet |
-| 2 Voice and UI | todo | | |
+| 1 Setup and state | done | 29 Nov | |
+| 2 Voice and UI | built; automated tests pass (shim); manual browser checks NOT done yet | 29 Nov | See "Manual test checklist" |
 | 3 Logging, polish, deploy | todo | | |
 | 5 Live calls (optional) | todo | | |
 | 4 Deck and demo | todo | | |
 
-## Files that exist (lines)
+## Files that exist (lines, from `find src -type f | xargs wc -l`)
+Task 1 (unchanged unless noted): core/states 75, stateMachine 524 (unchanged), callEngine 33, simEngine 125, contactsStore 91, orchestrator 157 (added `restartTimer`), tests 406 + 195.
+Task 2 new:
 ```
-   24 src/styles.css          75 src/core/states.js          85 src/App.jsx
-    6 src/main.jsx           524 src/core/stateMachine.js   152 src/core/orchestrator.js
-   33 src/core/callEngine.js 125 src/core/simEngine.js       91 src/core/contactsStore.js
-  406 src/core/stateMachine.test.js   195 src/core/engines.test.js
+ 68 voice/lexicon.js            307 voice/commandParser.js      205 voice/commandParser.test.js
+ 58 voice/fallback.js            65 voice/fallback.test.js       95 voice/recognizer.js     101 voice/recognizer.test.js
+100 voice/speaker.js             93 voice/speaker.test.js       238 voice/voiceController.js 225 voice/voiceController.test.js
+ 97 audio/tones.js               63 audio/tones.test.js          51 core/settingsStore.js     50 runtime.js
+ 35 App.jsx   63 screens/Home.jsx   65 screens/Contacts.jsx   31 screens/Log.jsx (stub)   54 screens/Settings.jsx (partial)
+  9 components/StatusBar.jsx   26 MicButton.jsx   9 ConfirmBar.jsx   44 CallList.jsx   52 ButtonPad.jsx   84 styles.css
 ```
-Plus Dockerfile, docker-compose.yml, nginx.conf, netlify.toml, .env.example, .dockerignore, .gitignore, package.json, vite.config.js, index.html (Docker/Netlify files copied exactly from PROJECT.md).
 
 ## Interfaces other tasks depend on
-- `transition(state, event, ctx) -> { state, ctx, effects }`; also exports `createContext(overrides)`, `statusText(state, ctx)`, `slotName(id)`.
-  Events are objects `{ type, ...payload }` (payloads documented at the top of `states.js`). `VOICE_COMMAND { intent, slot?, feeder?, status? }` routes every intent
-  (YES, NO, MERGE, HOLD, RESUME, ADD, DROP, HANGUP, RETRY, CANCEL, SKIP, FEEDER, STATUS) to the matching event, so the parser only has to emit intents.
-  Statuses are `'tripped' | 'underLC' | 'charged'`; feeder is a number or "F 2".
-  Effects: speak{text} tone{name} dial{slot,authorizedBy} hangup{callId} hold{callId} resume{callId} merge saveLog{entry} timer{name,ms} clearTimer{name}.
-  Tone names used: connected, merged, error, saved, notUnderstood, ring. saveLog entry: `{ substation, feeder, status, notLogged }`.
-- CallEngine: `on(name, h) -> off`, `dial(slotId) -> callId`, `hangup`, `hold`, `resume`, `merge`, `participants() -> [{callId, slotId, state}]`, `mode`.
-  `createEngine('simulation', opts)`; opts: behaviour, ringDelayMs, answerDelayMs (3000), noAnswerDelayMs, noAnswerChance, random, setTimer, clearTimer.
-  Sim-only extras: `setBehaviour`, `getBehaviour`, `simulateRemoteHangup`, `destroy`. Behaviours in `SIM_BEHAVIOURS`.
-- contactsStore: `createContactsStore({storage})`, default instance `contactsStore`: `getAll, get(id), update(id, patch), reset(), toContext()`.
-- Orchestrator: `createOrchestrator({engine, contacts, speaker, tones, saveLog, settings, timers})` -> `dispatch(event), getSnapshot(), subscribe(fn), updateSettings(patch), destroy()`.
-  Snapshot: `{ state, ctx, status, calls, activity }`. Speaker `{speak, cancel}` and tones `{play(name)}` are stubs until Task 2.
-- logStore: not built yet (Task 3). Orchestrator takes a `saveLog(entry)` callback for now.
+- `transition(state, event, ctx) -> { state, ctx, effects }`, `createContext`, `statusText`, `slotName` (Task 1, unchanged). Effects: speak, tone, dial{slot,authorizedBy}, hangup, hold, resume, merge, saveLog{entry}, timer, clearTimer.
+- CallEngine, contactsStore: unchanged from Task 1.
+- Orchestrator: `createOrchestrator({engine, contacts, speaker, tones, saveLog, settings, timers})` -> `dispatch, getSnapshot, subscribe, restartTimer(name, ms), updateSettings, destroy`.
+- `parseCommand(transcript, ctx) -> { kind, intent, slot, feeder, status, confidence, alternatives, heard, reason?, question?, followUp? }`
+  kind = 'command' | 'ask' | 'disambiguate' | 'blocked' | 'unknown'. ctx = `{ state, liveCalls, logStep, confirmPending, confidence, followUp }`.
+  Also exported: `parseAlternatives(alts, ctx)`, `contextFromSnapshot(snap, extra)`, `normalize`, `levenshtein`.
+- `createRecognizer({Impl?, maxRestarts?, maxAlternatives?})`: `supported, on('start'|'result'|'error'|'end', fn) -> off, start(lang) -> bool, stop(), abort(), isActive(), getLanguage(), status()`.
+  result = `{ transcript, confidence, alternatives:[{transcript, confidence}] }`, error = `{ type }`.
+- `createSpeaker({getVolume, synth?, Utterance?, rate?})`: `supported, speak(text), cancel(), isSpeaking(), onSpeakingChange(fn(bool)) -> off, setEnabled(bool), setVolume(0..1)`; `chooseVoice(voices)`.
+  Lines spoken in the same tick are queued; a line from a later tick cancels the current one.
+- fallback.js (pure): `initialFallback()`, `recordFailure(fb, {type, heard?}, languageSetting) -> {fb, line, buttons, rotated}`, `recordSuccess(fb)`, `classifyError(type)`, `languageFor(fb, setting)`, `shouldRestart(n)`, `LANGS`, `BANNERS`.
+- `createTones({getVolume, AudioContextCtor?})`: `unlock(), play(name), stopRing(), isRinging(), duck(bool)`. Names: listenStart, heard, notUnderstood, ring, connected, merged, error, saved.
+- `createVoiceController({orchestrator, recognizer, speaker, tones, getSettings})`: `tapMic(), press(event), getSnapshot() -> {mic, heard, banner, buttonsOnly, language, supported}, subscribe, destroy`.
+- `createSettingsStore()`: `get, set(patch), reset, subscribe`. Keys: autoMerge, ringTimeoutSec, language, voiceReplies, volume, simulationMode, simBehaviour.
+- `runtime.js` exports the live singletons: settings, orchestrator, recognizer, voice, contacts, logs (in-memory stub until Task 3's logStore), engineMode.
 
 ## What is tested
-- Tests: 55 written (42 state machine, 13 engine/contacts/orchestrator). **Result: 55 passed, 0 failed, run with a temporary minimal Vitest shim**, because the build sandbox had no network. The shim was deleted afterwards.
-- **STILL TO DO on a machine with internet, in this order:**
-  1. `npm install` (creates `package-lock.json`, which `npm ci` in the Dockerfile requires; commit it)
-  2. `npm test` with real Vitest, then `npm run build`
-  3. `docker compose up --build`, open http://localhost:3000, run the debug flow
-- `grep -r "sk-" .` found nothing.
-- `App.jsx` has not been executed in a browser.
+- Automated: 141 tests in 8 files, **all passing under a temporary Vitest shim** (sandbox has no network). Real `npm test` still needs to be run by you.
+  stateMachine 42, engines/contacts/orchestrator 13, commandParser 45, fallback 10, recognizer 7, speaker 7, tones 4, voiceController 13.
+- All JSX compiled and all imports resolved with esbuild (React external). Not executed in a browser. `grep -r "sk-"` found nothing.
+- **Manual checks: none done by me (no browser here).** See the checklist below; please record real results in this file.
 
-## Debug flow for step 4 of the verification
-Merge needs two calls: Call Lineman 1 -> Yes -> wait ~3 s -> Call Operator 1 -> Yes -> wait ~3 s -> Merge -> Hang up -> (logging buttons appear).
-Operator 1 has Operator 2 as backup, so its confirmation also says the backup will be tried.
+## Manual test checklist (Chrome, http://localhost:5173 or the Docker app on port 3000)
+1. Tap mic, say "Auto call Operator 1" -> hear "Calling Operator 1, Dommasandra...", then say "Yes" without tapping (it listens by itself) -> ring tone, then "Operator 1 connected."
+2. Silence -> "Sorry, say again." / mumble twice -> "Please tap." + button pad / say "No" / stay silent 8 s in the confirmation / deny the mic.
+3. Hinglish: "operator ek ko lagao" x2. Kanglish: "operator ondu ge call madi", "houdu", "merge madi" x2 each. Record which pass: ____
+4. Settings -> Simulation behaviour -> First operator never answers -> call Operator 1, Yes -> after 20 s hear "No answer, trying Operator 2."
+5. DevTools device mode 390 px: layout and tap sizes. 6. Bridge must never start listening while it speaks.
 
 ## Known issues and decisions (deviations from DESIGN.md)
-- Added events RETRY and CANCEL (DESIGN mentions "retry or cancel" in ERROR but lists no events), and effects `resume` and `clearTimer`.
-- Ring timeout is a machine `timer` effect. The orchestrator fires REMOTE_NO_ANSWER when it expires. The sim engine never times out calls itself.
-- Backup dialling carries `authorizedBy: 'yes-chain'`. It happens only if the original confirmation spoke the backup ("If no answer I will try Operator 2").
-- Cancelling an ERROR after a failed second call resumes the held first call. Cancel in a conference returns to MERGED.
-- DROP and ADD work in any state with calls (DESIGN lists MERGED only). Hanging up a call that never connected goes to IDLE, not LOGGING.
-- Substation in a log entry = label of the first connected operator (so a backup that answered is what gets logged).
-- Bug found by the "no dial from any state" fuzz test: RESUME with nothing held crashed. Fixed.
+- State machine unchanged. `fallback.js` owns failure counting, language rotation and the spoken line (so it can say "I heard, ..."), so the controller does NOT send RECOGNITION_FAIL to the machine; that event and its test still exist but the voice layer does not use it.
+- Auto-listen: after a question (CONFIRMING, LOGGING, ERROR, or a parser follow-up like "Say one or four") Bridge starts listening again after it finishes speaking. The 8 s confirm timer is re-armed when listening actually starts. While confirming, a recogniser "no-speech" is ignored and the timer decides.
+- Tapping the mic while Bridge speaks cancels the speech, then listens. If Bridge starts speaking while the mic is open, the mic is closed (aborted).
+- Fuzzy matching applies only to words of 4+ ASCII letters (so "do" never becomes "no"). Sound-alikes "for/to/too" are ambiguous: "call operator for" asks "Operator 4 or Operator 1?" (pairs from DESIGN's example; "to/too" -> 2 or 4 is my choice). "won", "tree" are weak but accepted.
+- "cancel" means NO while a confirmation is pending, CANCEL in ERROR, ignored otherwise. "jodo"/"join"/"जोड़ो" with a slot = ADD, alone = MERGE (when two calls) else ADD.
+- Parser results the parser blocks by context (yes with nothing pending, merge with one call, feeder words outside logging) are 'blocked'; the controller stays quiet or speaks a short line and does not count them as failures.
+- Native-script Hindi/Kannada vocab is a starter set. Real recogniser output for hi-IN/kn-IN is unverified.
+- ButtonPad shows when voice fails twice, on a mic/network banner, in ERROR (Retry/Cancel) and, while logging, feeder/status buttons. Mic stays tappable after buttons-only.
+- Settings screen is partial (language, voice replies, auto merge, volume, ring timeout, simulation behaviour); Log screen lists this session's entries only. Task 3 finishes both and replaces `logs` with logStore.
+- Ring tone starts on REMOTE_RINGING and repeats until a result tone or leaving RINGING.
 
 ## Next task
-Task 2 (voice + screens). Upload PROJECT.md, DESIGN.md, HANDOFF.md, the task-2 file and the zipped `src/core`. Start by doing the three open checks above.
+Task 3 (logging, polish, deploy). Upload PROJECT.md, DESIGN.md, HANDOFF.md, the task-3 file and the whole `src/` folder. First run the manual checklist above and fix what fails.
 
 ## Line count check (needs 300+ original lines in core voice flow)
-- src/core (non-test): 1000   src/voice: 0 (Task 2)   total: 1000
+- src/core (non-test): 1056   src/voice (non-test): 866   total: 1922

@@ -4,6 +4,7 @@
 //   orch.dispatch(event)        -> snapshot   (events are queued, so effects may safely dispatch)
 //   orch.getSnapshot()          -> { state, ctx, status, calls, activity }   (stable object until the next change)
 //   orch.subscribe(listener)    -> unsubscribe   (works with React's useSyncExternalStore)
+//   orch.restartTimer(name, ms) -> re-arms a timer that is already running
 //   orch.updateSettings(patch)  -> merges { autoMerge, ringTimeoutMs, confirmMs }
 //   orch.destroy()
 //
@@ -135,6 +136,10 @@ export function createOrchestrator(deps) {
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
+    },
+    // Re-arm a running timer (the voice layer uses this so the 8 s confirm silence counts from when listening starts).
+    restartTimer(name, ms) {
+      if (handles[name] !== undefined) startTimer(name, ms);
     },
     updateSettings(patch) {
       settings = { ...settings, ...patch };
