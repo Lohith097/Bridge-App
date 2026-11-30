@@ -39,12 +39,17 @@ export const contacts = contactsStore;
 export const engineMode = engine.mode;
 
 // Apply settings now and whenever they change.
+let lastHandsFree = settings.get().handsFree;
 function applySettings() {
   const s = settings.get();
   orchestrator.updateSettings({ autoMerge: s.autoMerge, ringTimeoutMs: s.ringTimeoutSec * 1000 });
   engine.setBehaviour(s.simBehaviour);
   speaker.setEnabled(s.voiceReplies);
   speaker.setVolume(s.volume);
+  if (s.handsFree !== lastHandsFree) {
+    lastHandsFree = s.handsFree;
+    voice.setHandsFree(s.handsFree); // runs inside the toggle's click, so the browser allows the mic to open
+  }
 }
 applySettings();
 settings.subscribe(applySettings);

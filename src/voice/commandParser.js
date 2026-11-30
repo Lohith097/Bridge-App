@@ -9,8 +9,8 @@
 
 import { STATES as S, INTENTS as I, SLOT_IDS } from '../core/states.js';
 import {
-  INTENT_WORDS, JOIN_WORDS, ROLE_WORDS, NUMBER_WORDS, WEAK_NUMBER_WORDS, CONFUSABLE_NUMBERS,
-  FEEDER_WORDS, STATUS_WORDS, FILLER_WORDS, SLOT_WORD_FOR_NUMBER, INTENT_LABEL,
+  INTENT_WORDS, JOIN_WORDS, ROLE_WORDS, NUMBER_WORDS, WEAK_NUMBER_WORDS,
+  FEEDER_WORDS, STATUS_WORDS, FILLER_WORDS, INTENT_LABEL,
 } from './lexicon.js';
 
 const NATIVE_DIGITS = { '०': 0, '१': 1, '२': 2, '३': 3, '४': 4, '५': 5, '६': 6, '७': 7, '८': 8, '९': 9,
@@ -68,7 +68,7 @@ function add(phrase, kind, value, q = 1) {
 Object.entries(INTENT_WORDS).forEach(([intent, words]) => words.forEach((w) => add(w, 'intent', intent)));
 Object.entries(ROLE_WORDS).forEach(([role, words]) => words.forEach((w) => add(w, 'role', role)));
 Object.entries(NUMBER_WORDS).forEach(([n, words]) => words.forEach((w) => add(w, 'number', Number(n))));
-Object.entries(WEAK_NUMBER_WORDS).forEach(([w, n]) => add(w, 'number', n, 0.7));
+Object.entries(WEAK_NUMBER_WORDS).forEach(([w, n]) => add(w, 'number', n, 0.9));
 FEEDER_WORDS.forEach((w) => add(w, 'feeder', 'F'));
 Object.entries(STATUS_WORDS).forEach(([st, words]) => words.forEach((w) => add(w, 'status', st)));
 FILLER_WORDS.forEach((w) => add(w, 'filler', null));
@@ -151,9 +151,6 @@ function blockReason(intent, c) {
     default: return null;
   }
 }
-
-const cap = (s) => s[0].toUpperCase() + s.slice(1);
-const slotLabel = (role, n) => `${cap(role)} ${n}`;
 
 // ---------- the parser ----------
 
@@ -238,6 +235,12 @@ export function parseCommand(transcript, ctx = {}) {
     else intent = (ctx.liveCalls || 0) >= 2 ? I.MERGE : I.ADD;
   }
   if (intent === I.CANCEL && ctx.confirmPending) intent = I.NO;
+  // A bare "drop" (no name, no number) means hang up. "drop lineman 2" still drops one person.
+  if (intent === I.DROP && primary && primary.it.text === 'drop' && !roleCand && !numIt && !(fu && fu.intent === I.DROP)) intent = I.HANGUP;
+  // A yes/no must be a short, clean answer. This stops Bridge's own "If no answer I will try..." being heard as NO.
+  if ((intent === I.YES || intent === I.NO) && (items.length > 3 || items.some((it) => !it.cands.length))) {
+    return out('unknown', { reason: 'not-a-confirmation' });
+  }
 
   const blocked = blockReason(intent, ctx);
   if (blocked) return out('blocked', { intent, reason: blocked, confidence: rc });
@@ -256,23 +259,12 @@ export function parseCommand(transcript, ctx = {}) {
     if (SLOT_INTENTS.has(intent) || role || n) {
       const ask = (reason, question, followUp) => out('ask', { intent, reason, question, followUp, confidence: rc });
       if (!role && !n) return ask('missing-slot', 'Operator or lineman, and which number?', { intent });
-      if (!n) return ask('missing-number', `Which ${role}? Say one to four.`, { intent, role });
+      if (!n) return ask('missing-number', `Which ${role}? Say 1 to 4.`, { intent, role });
       if (!role) return ask('missing-role', 'Operator or lineman?', { intent, number: n });
-      if (n < 1 || n > 4) return ask('bad-number', 'Say a number from one to four.', { intent, role });
+      if (n < 1 || n > 4) return ask('bad-number', 'Say a number from 1 to 4.', { intent, role });
 
-      const word = numIt && numIt.text;
-      if (numCand && CONFUSABLE_NUMBERS[word] && !(useFu && !numIt)) {
-        const [a, b] = CONFUSABLE_NUMBERS[word];
-        return out('disambiguate', {
-          intent,
-          confidence: 0.5,
-          alternatives: [a, b].map((x) => ({ intent, slot: `${role}${x}` })),
-          followUp: { intent, role },
-          question: `Did you mean ${slotLabel(role, a)} or ${slotLabel(role, b)}? Say ${SLOT_WORD_FOR_NUMBER[a]} or ${SLOT_WORD_FOR_NUMBER[b]}.`,
-        });
-      }
       slot = `${role}${n}`;
-      if (!SLOT_IDS.includes(slot)) return ask('bad-number', 'Say a number from one to four.', { intent, role });
+      if (!SLOT_IDS.includes(slot)) return ask('bad-number', 'Say a number from 1 to 4.', { intent, role });
       slotQ = (roleQ + numQ) / 2;
     }
   }
@@ -295,11 +287,15 @@ export function parseCommand(transcript, ctx = {}) {
   return result;
 }
 
-// Parse the recogniser's alternatives and keep the most useful reading.
+// Parse every alternative the recogniser returned (Chrome orders them best first). The FIRST one that parses to a valid
+// command or slot wins: on Android "2" or "4" is often alternative #2 or #3 while #1 is "to" or "for". If none is a
+// command, keep the most informative reading (ask > blocked > unknown).
 const RANK = { command: 5, disambiguate: 4, ask: 3, blocked: 2, unknown: 1 };
 export function parseAlternatives(alternatives, ctx = {}) {
   const parsed = (alternatives || []).map((a) => parseCommand(a.transcript, { ...ctx, confidence: a.confidence }));
   if (!parsed.length) return parseCommand('', ctx);
+  const firstCommand = parsed.find((p) => p.kind === 'command');
+  if (firstCommand) return firstCommand;
   return parsed.reduce((best, p) => {
     if (RANK[p.kind] !== RANK[best.kind]) return RANK[p.kind] > RANK[best.kind] ? p : best;
     return p.confidence > best.confidence ? p : best;

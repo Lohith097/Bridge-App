@@ -16,9 +16,15 @@ export function chooseVoice(voices = []) {
   return by((l) => l === 'en-in') || by((l) => l === 'hi-in') || by((l) => l.startsWith('en')) || null;
 }
 
-export function createSpeaker({ getVolume = () => 1, synth = browserSynth(), Utterance = browserUtterance(), rate = 0.95 } = {}) {
+// Rough speaking time for a line at our rate (about 13 characters a second), used for the safety timeout.
+export const estimateMs = (text) => Math.max(800, text.length * 75);
+
+export function createSpeaker({
+  getVolume = () => 1, synth = browserSynth(), Utterance = browserUtterance(), rate = 0.95,
+  timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h) },
+} = {}) {
   const listeners = new Set();
-  const timers = { set: (fn, ms) => setTimeout(fn, ms), clear: (h) => clearTimeout(h) };
+  let recent = []; // last few lines, so the voice layer can recognise Bridge hearing itself
   let enabled = true;
   let volume = null; // explicit override of getVolume
   let queue = [];
@@ -55,8 +61,12 @@ export function createSpeaker({ getVolume = () => 1, synth = browserSynth(), Utt
       u.volume = volume === null ? getVolume() : volume;
       u.onend = finish;
       u.onerror = finish;
-      // Chrome sometimes never fires onend. Do not let the mic stay blocked forever.
-      guard = timers.set(finish, Math.max(4000, text.length * 150));
+      // Chrome sometimes never fires onend. After the estimated speaking time + 2 s, cancel and move on so the mic is never blocked.
+      guard = timers.set(() => {
+        if (done || myEpoch !== epoch) return;
+        try { synth.cancel(); } catch { /* ignore */ }
+        finish();
+      }, estimateMs(text) + 2000);
       synth.speak(u);
     } catch {
       done = true;
@@ -77,6 +87,7 @@ export function createSpeaker({ getVolume = () => 1, synth = browserSynth(), Utt
         Promise.resolve().then(() => { batchOpen = false; });
       }
       queue.push(text);
+      recent = [...recent.slice(-3), text];
       if (!busy) playNext(epoch);
     },
     cancel() {
@@ -90,6 +101,7 @@ export function createSpeaker({ getVolume = () => 1, synth = browserSynth(), Utt
       }
     },
     isSpeaking: () => busy,
+    recentLines: () => recent,
     onSpeakingChange(fn) {
       listeners.add(fn);
       return () => listeners.delete(fn);

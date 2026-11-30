@@ -15,13 +15,17 @@ export default function Settings() {
     <section className="screen">
       <h1>Settings</h1>
 
-      <label className="field">Speech language
+      <label className="field">Speech language (stays fixed, never switches by itself)
         <select value={s.language} onChange={(e) => settings.set({ language: e.target.value })}>
-          <option value="auto">Auto</option>
           <option value="en-IN">English (India)</option>
           <option value="hi-IN">Hindi</option>
           <option value="kn-IN">Kannada</option>
         </select>
+      </label>
+
+      <label className="field check">
+        <input type="checkbox" checked={s.handsFree} onChange={(e) => settings.set({ handsFree: e.target.checked })} />
+        Hands-free (Always listening)
       </label>
 
       <label className="field check">

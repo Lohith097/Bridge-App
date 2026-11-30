@@ -10,10 +10,10 @@ export const INTENT_WORDS = {
   RESUME: ['resume', 'unhold', 'wapas', 'continue'],
   ADD: ['add', 'jodo', 'serisi', 'add karo'],
   DROP: ['drop', 'remove', 'hata do', 'hatao', 'tegedu'],
-  HANGUP: ['hang up', 'hangup', 'end call', 'cut', 'disconnect', 'kaat do', 'katt', 'mugisu'],
+  HANGUP: ['hang up', 'hangup', 'end call', 'end', 'cut', 'cut call', 'disconnect', 'kaat do', 'katt', 'mugisu'],
   RETRY: ['retry', 'again', 'dobara', 'mattomme', 'phir se'],
   CANCEL: ['cancel', 'stop', 'leave it', 'rehne do'],
-  YES: ['yes', 'yeah', 'haan', 'haa', 'han', 'ha', 'ji haan', 'houdu', 'hauda', 'sari', 'ok', 'okay', 'theek hai', 'ಹೌದು', 'हाँ'],
+  YES: ['yes', 'yeah', 'yep', 'yup', 'haan', 'haa', 'han', 'ha', 'ji haan', 'houdu', 'hauda', 'sari', 'ok', 'okay', 'theek hai', 'ಹೌದು', 'हाँ'],
   NO: ['no', 'nahi', 'nahin', 'beda', 'illa', 'cancel', 'mat karo', 'ಬೇಡ', 'नहीं'],
   SKIP: ['skip', 'later', 'baad mein'],
 };
@@ -28,10 +28,10 @@ export const ROLE_WORDS = {
 
 // Digits (any length) are handled by the parser. 1 to 4 are slot numbers; up to 20 are feeder numbers.
 export const NUMBER_WORDS = {
-  1: ['one', 'ek', 'ondu', 'onde', 'एक', 'ಒಂದು'],
-  2: ['two', 'do', 'eradu', 'दो', 'ಎರಡು'],
-  3: ['three', 'teen', 'mooru', 'moru', 'तीन', 'ಮೂರು'],
-  4: ['four', 'chaar', 'char', 'naalku', 'nalku', 'चार', 'ನಾಲ್ಕು'],
+  1: ['one', 'first', 'ek', 'ondu', 'onde', 'एक', 'ಒಂದು'],
+  2: ['two', 'second', 'do', 'eradu', 'दो', 'ಎರಡು'],
+  3: ['three', 'third', 'teen', 'mooru', 'moru', 'तीन', 'ಮೂರು'],
+  4: ['four', 'fourth', 'chaar', 'char', 'naalku', 'nalku', 'चार', 'ನಾಲ್ಕು'],
   5: ['five', 'paanch', 'panch', 'aidu', 'पाँच'],
   6: ['six', 'chhe', 'chhah', 'aaru', 'छह'],
   7: ['seven', 'saat', 'elu', 'सात'],
@@ -42,11 +42,14 @@ export const NUMBER_WORDS = {
   16: ['sixteen'], 17: ['seventeen'], 18: ['eighteen'], 19: ['nineteen'], 20: ['twenty'],
 };
 
-// Sound-alikes the recogniser often returns for a number. Weak matches score lower.
-export const WEAK_NUMBER_WORDS = { won: 1, to: 2, too: 2, tree: 3, for: 4 };
-
-// Weak words that could be one of two numbers. The parser asks instead of guessing.
-export const CONFUSABLE_NUMBERS = { for: [4, 1], to: [2, 4], too: [2, 4] };
+// Sound-alikes Android/Chrome returns for the digits 1 to 4 ("2" often arrives as "to", "4" as "for").
+// They map straight to the number with NO "did you mean" question. They score slightly below exact words (0.9).
+export const WEAK_NUMBER_WORDS = {
+  won: 1, want: 1, wan: 1,
+  to: 2, too: 2, tu: 2,
+  tree: 3, free: 3,
+  for: 4, fore: 4,
+};
 
 export const FEEDER_WORDS = ['f', 'eff', 'ef', 'feeder', 'feder'];
 
@@ -59,9 +62,8 @@ export const STATUS_WORDS = {
 // Dropped before matching: politeness, noise, and Hindi/Kannada particles.
 export const FILLER_WORDS = ['please', 'pls', 'plz', 'ji', 'sir', 'madam', 'ko', 'ge', 'ke', 'ki', 'ka', 'ne', 'na',
   'uh', 'uhh', 'um', 'umm', 'hmm', 'er', 'ah', 'the', 'a', 'an', 'me', 'my', 'number', 'karo', 'madi', 'maadi', 'kare',
-  'kijiye', 'करो', 'को', 'ಮಾಡಿ', 'ಗೆ'];
+  'kijiye', 'करो', 'को', 'ಮಾಡಿ', 'ಗೆ', 'st', 'nd', 'rd', 'th']; // st/nd/rd/th: "1st", "2nd" split by the normaliser
 
-export const SLOT_WORD_FOR_NUMBER = ['', 'one', 'two', 'three', 'four'];
 export const INTENT_LABEL = {
   CALL: 'call', MERGE: 'merge', HOLD: 'hold', RESUME: 'resume', ADD: 'add', DROP: 'drop', HANGUP: 'hang up',
   RETRY: 'retry', CANCEL: 'cancel', YES: 'yes', NO: 'no', SKIP: 'skip',

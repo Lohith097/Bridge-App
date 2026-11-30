@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { createSpeaker, chooseVoice } from './speaker.js';
+import { createSpeaker, chooseVoice, estimateMs } from './speaker.js';
 
 function makeFakes() {
   const spoken = [];
@@ -89,5 +89,28 @@ describe('speaker', () => {
     sp.setEnabled(false);
     sp.speak('y');
     expect(f.spoken).toHaveLength(1);
+  });
+
+  it('safety timeout: if onend never fires, cancel after the estimate + 2 s and move on', () => {
+    const f = makeFakes();
+    const pending = [];
+    const timers = { set: (fn, ms) => { pending.push({ fn, ms }); return pending.length; }, clear: () => {} };
+    const sp = createSpeaker({ ...f, timers });
+    sp.speak('Calling Operator 1, Dommasandra. Say yes to call.');
+    sp.speak('second line');
+    expect(pending[0].ms).toBe(estimateMs('Calling Operator 1, Dommasandra. Say yes to call.') + 2000);
+    const cancelsBefore = f.synth.cancels;
+    pending[0].fn(); // the guard fires; onend never came
+    expect(f.synth.cancels).toBe(cancelsBefore + 1);
+    expect(f.spoken).toHaveLength(2); // the queue moved on to the next line
+    pending[1].fn();
+    expect(sp.isSpeaking()).toBe(false);
+  });
+
+  it('remembers recent lines so Bridge can ignore hearing itself', () => {
+    const f = makeFakes();
+    const sp = createSpeaker(f);
+    sp.speak('If no answer I will try Operator 2.');
+    expect(sp.recentLines()).toEqual(['If no answer I will try Operator 2.']);
   });
 });

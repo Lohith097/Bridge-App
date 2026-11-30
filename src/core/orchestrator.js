@@ -2,7 +2,7 @@
 //
 //   const orch = createOrchestrator({ engine, contacts, speaker, tones, saveLog, settings, timers });
 //   orch.dispatch(event)        -> snapshot   (events are queued, so effects may safely dispatch)
-//   orch.getSnapshot()          -> { state, ctx, status, calls, activity }   (stable object until the next change)
+//   orch.getSnapshot()          -> { state, ctx, status, calls, activity, confirmEpisode }   (stable object until the next change)
 //   orch.subscribe(listener)    -> unsubscribe   (works with React's useSyncExternalStore)
 //   orch.restartTimer(name, ms) -> re-arms a timer that is already running
 //   orch.updateSettings(patch)  -> merges { autoMerge, ringTimeoutMs, confirmMs }
@@ -39,11 +39,12 @@ export function createOrchestrator(deps) {
   let ctx = createContext();
   let activity = [];
   let running = false;
+  let confirmEpisode = 0; // counts confirmations; the voice layer arms the 8 s silence timer once per episode
   const queue = [];
   const handles = {};
   const listeners = new Set();
 
-  const build = () => ({ state, ctx, status: statusText(state, ctx), calls: ctx.calls, activity });
+  const build = () => ({ state, ctx, status: statusText(state, ctx), calls: ctx.calls, activity, confirmEpisode });
   let snapshot = build();
 
   const note = (line) => { activity = [...activity.slice(-(ACTIVITY_LIMIT - 1)), line]; };
@@ -89,7 +90,10 @@ export function createOrchestrator(deps) {
           saveLog(e);
           break;
         }
-        case 'timer': startTimer(effect.name, effect.ms); break;
+        case 'timer':
+          if (effect.name === 'confirm') confirmEpisode += 1;
+          startTimer(effect.name, effect.ms);
+          break;
         case 'clearTimer': stopTimer(effect.name); break;
         default: break;
       }

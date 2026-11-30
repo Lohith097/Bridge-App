@@ -66,15 +66,14 @@ describe('ask and disambiguation', () => {
     expect(r.kind).toBe('ask');
     expect(r.reason).toBe('missing-role');
   });
-  it('"call operator for" is a disambiguation between Operator 4 and Operator 1', () => {
-    const r = parseCommand('call operator for', idle);
-    expect(r.kind).toBe('disambiguate');
-    expect(r.alternatives.map((a) => a.slot)).toEqual(['operator4', 'operator1']);
-    expect(r.question).toContain('Operator 4');
-    expect(r.question).toContain('Operator 1');
+  it('"call operator for" is Operator 4 and "call lineman to" is Lineman 2: no question asked', () => {
+    cmd('call operator for', idle, { intent: 'CALL', slot: 'operator4' });
+    cmd('call lineman to', idle, { intent: 'CALL', slot: 'lineman2' });
+    cmd('call operator too', idle, { intent: 'CALL', slot: 'operator2' });
+    expect(parseCommand('call operator for', idle).kind).not.toBe('disambiguate');
   });
-  it('a follow-up answer resolves the question: "four" after "call operator for"', () => {
-    const first = parseCommand('call operator for', idle);
+  it('a follow-up answer resolves the question: bare "four" after "call operator"', () => {
+    const first = parseCommand('call operator', idle);
     cmd('four', { ...idle, followUp: first.followUp }, { intent: 'CALL', slot: 'operator4' });
     cmd('ek', { ...idle, followUp: { intent: 'CALL', role: 'lineman' } }, { intent: 'CALL', slot: 'lineman1' });
   });
@@ -201,5 +200,102 @@ describe('alternatives and snapshots', () => {
   it('builds a parser context from an orchestrator snapshot', () => {
     const snap = { state: 'LOGGING', ctx: { calls: [], logDraft: { step: 'confirm' } } };
     expect(contextFromSnapshot(snap)).toEqual({ state: 'LOGGING', liveCalls: 0, logStep: 'confirm', confirmPending: true });
+  });
+});
+
+describe('bug fixes: hang up, confirmations, follow-up answers', () => {
+  it('every hang-up wording works on an active call (connected, merged, ringing)', () => {
+    ['hang up', 'disconnect', 'end', 'end call', 'cut', 'cut call', 'drop', 'kaat do'].forEach((w) => {
+      cmd(w, connected, { intent: 'HANGUP' });
+      cmd(w, merged, { intent: 'HANGUP' });
+      cmd(w, { state: 'RINGING', liveCalls: 0 }, { intent: 'HANGUP' });
+    });
+  });
+  it('"drop lineman 2" still drops one person, bare "drop" hangs up', () => {
+    cmd('drop lineman 2', merged, { intent: 'DROP', slot: 'lineman2' });
+    cmd('drop', merged, { intent: 'HANGUP' });
+  });
+  it('merge works on an active call with two parties, in every wording', () => {
+    ['merge', 'marge', 'merge karo', 'merge madi', 'join', 'conference'].forEach((w) => cmd(w, twoCalls, { intent: 'MERGE' }));
+  });
+  it('yes variants: yeah, yep, yup, ok, okay, haan, houdu', () => {
+    ['yeah', 'yep', 'yup', 'ok', 'okay', 'haan', 'houdu', 'yes please', 'yes sir'].forEach((w) => cmd(w, confirming, { intent: 'YES' }));
+  });
+  it('Bridge hearing itself ("no answer I will try") is not a NO', () => {
+    expect(parseCommand('no answer', confirming).kind).toBe('unknown');
+    expect(parseCommand('if no answer I will try operator 2', confirming).kind).not.toBe('command');
+    expect(parseCommand('yes call it now please', confirming).kind).toBe('unknown');
+  });
+  it('the number question says "Say 1 to 4" and accepts a bare number or a full phrase', () => {
+    const asked = parseCommand('call operator', idle);
+    expect(asked.question).toBe('Which operator? Say 1 to 4.');
+    const ctx = { ...idle, followUp: asked.followUp };
+    cmd('1', ctx, { intent: 'CALL', slot: 'operator1' });
+    cmd('one', ctx, { intent: 'CALL', slot: 'operator1' });
+    cmd('two', ctx, { intent: 'CALL', slot: 'operator2' });
+    cmd('ek', ctx, { intent: 'CALL', slot: 'operator1' });
+    cmd('operator 3', ctx, { intent: 'CALL', slot: 'operator3' });
+    cmd('lineman 1', ctx, { intent: 'CALL', slot: 'lineman1' });
+    cmd('call lineman four', ctx, { intent: 'CALL', slot: 'lineman4' });
+  });
+});
+
+describe('digits 1 to 4: every way Android Chrome might return them', () => {
+  const WORDS = {
+    1: ['1', '1.', 'One.', 'one', 'won', 'want', 'first', 'ek', 'ondu', 'number 1', 'Number one', '#1', '1st'],
+    2: ['2', '2.', 'Two?', 'two', 'to', 'too', 'tu', 'second', 'do', 'eradu', 'number 2', '#2', '2nd'],
+    3: ['3', '3!', 'three', 'tree', 'free', 'third', 'teen', 'mooru', 'number 3', '#3', '3rd'],
+    4: ['4', '4,', 'four', 'for', 'fore', 'fourth', 'char', 'nalku', 'number 4', '#4', '4th'],
+  };
+  const prompt = { ...idle, followUp: { intent: 'CALL', role: 'operator' } };
+
+  it('each spelling answers "Which operator? Say 1 to 4." (bare number, no extra words)', () => {
+    [1, 2, 3, 4].forEach((n) => WORDS[n].forEach((w) => {
+      const r = parseCommand(w, prompt);
+      expect(`${w} -> ${r.kind}:${r.slot}`).toBe(`${w} -> command:operator${n}`);
+    }));
+  });
+  it('each spelling works after a role, for operator and lineman', () => {
+    [1, 2, 3, 4].forEach((n) => WORDS[n].forEach((w) => {
+      expect(`${w} -> ${parseCommand(`call operator ${w}`, idle).slot}`).toBe(`${w} -> operator${n}`);
+      expect(`${w} -> ${parseCommand(`call lineman ${w}`, idle).slot}`).toBe(`${w} -> lineman${n}`);
+    }));
+  });
+  it('punctuation and capitals are stripped before matching', () => {
+    cmd('Call Operator, ONE.', idle, { intent: 'CALL', slot: 'operator1' });
+    cmd('CALL LINEMAN... FOR!', idle, { intent: 'CALL', slot: 'lineman4' });
+  });
+  it('a full phrase also answers the question ("lineman 3")', () => {
+    cmd('lineman 3', prompt, { intent: 'CALL', slot: 'lineman3' });
+  });
+});
+
+describe('alternatives: the first valid reading wins', () => {
+  const prompt = { ...idle, followUp: { intent: 'CALL', role: 'operator' } };
+  it('picks alternative #2 or #3 when #1 is not a command', () => {
+    const r = parseAlternatives([
+      { transcript: 'hmm', confidence: 0.6 },
+      { transcript: '2', confidence: 0.4 },
+      { transcript: 'two', confidence: 0.3 },
+    ], prompt);
+    expect(r.kind).toBe('command');
+    expect(r.slot).toBe('operator2');
+  });
+  it('"call operator" in #1 does not hide "call operator 4" in #4', () => {
+    const r = parseAlternatives([
+      { transcript: 'call operator', confidence: 0.9 }, { transcript: 'cool operator', confidence: 0.5 },
+      { transcript: 'call operators', confidence: 0.4 }, { transcript: 'call operator 4', confidence: 0.3 },
+    ], idle);
+    expect(r.slot).toBe('operator4');
+  });
+  it('when several alternatives are valid, the earliest (best) one wins, even with lower confidence', () => {
+    const r = parseAlternatives([
+      { transcript: 'call operator 1', confidence: 0.5 }, { transcript: 'call operator 2', confidence: 0.9 },
+    ], idle);
+    expect(r.slot).toBe('operator1');
+  });
+  it('handles five alternatives', () => {
+    const alts = ['x', 'y', 'z', 'w', 'for'].map((t) => ({ transcript: t, confidence: 0.2 }));
+    expect(parseAlternatives(alts, prompt).slot).toBe('operator4');
   });
 });
